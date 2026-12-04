@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f5f3ed">
+<title>Wanderly — stories from the road</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="/"><span class="brand-mark">w.</span><span>Wanderly<small>travel, told by travellers</small></span></a>
+  <div class="top-note">Find your next somewhere.</div>
+  <div id="auth-area" class="auth-area"></div>
+</header>
+<section class="hero">
+  <div class="hero-copy"><span class="eyebrow">THE COMMUNITY TRAVEL JOURNAL</span>
+    <h1>Go beyond the <em>guidebook.</em></h1>
+    <p>Honest tips, little discoveries and stories worth passing on — shared by people who’ve been there.</p>
+  </div>
+  <div class="hero-stamp"><span>✳</span><small>Collect moments<br>not just miles</small></div>
+</section>
+<main>
+  <aside class="left-rail">
+    <div class="rail-heading">EXPLORE</div>
+    <div class="card filter-card">
+      <label for="search">Search the journal</label>
+      <div class="search-wrap"><span>⌕</span><input id="search" placeholder="A place, a tip, a story..."></div>
+      <label for="dest-filter">Destination</label>
+      <input id="dest-filter" list="dest-list" placeholder="Anywhere in the world">
+      <datalist id="dest-list"></datalist>
+      <div class="filter-label">TRAVEL MOOD</div>
+      <div id="chips" class="chips"></div>
+      <button id="clear-filters" class="text-button">Clear all filters ↗</button>
+    </div>
+    <div class="rail-quote"><span>“</span><p>The best journeys are the ones that leave you with a story.</p><small>— THE WANDERLY WAY</small></div>
+  </aside>
+
+  <section id="center">
+    <div class="feed-heading"><div><span class="eyebrow">FROM THE COMMUNITY</span><h2>Travel notes</h2></div><span class="feed-caption">Real places. Real experiences.</span></div>
+    <div id="composer" class="card composer hidden">
+      <div class="section-kicker">YOUR FIELD NOTES</div><h3>Share something worth knowing.</h3>
+      <p class="muted">A useful tip, a hidden corner, a lesson from the road.</p>
+      <input id="p-title" placeholder="Give your story a title">
+      <div class="row"><input id="p-dest" placeholder="Destination (e.g. Manali)"><select id="p-cat"></select></div>
+      <textarea id="p-body" rows="4" placeholder="Tell the community what you discovered..."></textarea>
+      <div class="row"><input id="p-tags" placeholder="Add tags, separated by commas"><button id="suggest-btn" class="button-soft">✦ Suggest tags</button></div>
+      <div class="composer-foot"><span id="suggest-note" class="muted"></span><button id="post-btn" class="button-dark">Publish story ↗</button></div>
+      <div id="composer-msg" class="msg"></div>
+    </div>
+    <div id="feed" class="feed"></div>
+  </section>
+
+  <aside class="right-rail">
+    <div class="side-intro"><span class="eyebrow">A LITTLE INSPIRATION</span><h3>Places have stories.</h3><p>Let the community help you find yours.</p></div>
+    <div id="summary-card" class="card summary-card hidden"></div>
+    <div id="listings-card" class="card listings-card"></div>
+    <div class="side-foot">WANDER FAR. SHARE WELL. <span>✳</span></div>
+  </aside>
+</main>
+
+<div id="auth-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+  <div class="card modal-card"><button id="a-close" class="modal-close" aria-label="Close">×</button>
+    <span class="eyebrow">WELCOME TO WANDERLY</span><h3 id="auth-title">Log in</h3>
+    <p class="muted">Your next great discovery starts here.</p>
+    <input id="a-user" placeholder="Username" autocomplete="username">
+    <input id="a-pass" type="password" placeholder="Password (min 6 characters)" autocomplete="current-password">
+    <button id="a-submit" class="button-dark full-button">Log in</button>
+    <button id="a-switch" class="text-button"></button>
+    <div id="auth-msg" class="msg"></div>
+    <p class="muted demo-note">Demo: aarav / meera / kabir · password demo1234</p>
+  </div>
+</div>
+<div id="toast-region" class="toast-region" aria-live="polite"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>
