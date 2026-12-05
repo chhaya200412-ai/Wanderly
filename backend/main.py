@@ -19,7 +19,13 @@ FRONTEND = os.path.join(os.path.dirname(os.path.dirname(__file__)), "frontend")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.init_db()
-    seed_if_empty()
+
+    environment = os.environ.get("APP_ENV", "development").lower()
+    seed_demo = os.environ.get("WANDERLY_SEED_DEMO", "true").lower() in {"1", "true", "yes"}
+
+    if environment == "development" and seed_demo:
+        seed_if_empty()
+
     yield
 
 
@@ -51,7 +57,7 @@ class PostIn(BaseModel):
     body: str = Field(min_length=10, max_length=4000)
     destination: str = Field(min_length=2, max_length=60)
     category: str
-    tags: List[str] = []
+    tags: List[str] = Field(default_factory=list)
 
 
     @field_validator("title", "body", "destination")
@@ -175,6 +181,8 @@ def like(post_id: int, user=Depends(required_user)):
 
 @app.get("/api/posts/{post_id}/comments")
 def get_comments(post_id: int):
+    if not db.post_exists(post_id):
+        raise HTTPException(status_code=404, detail="Post not found")
     return db.list_comments(post_id)
 
 
@@ -205,7 +213,8 @@ def suggest_tags(t: TagRequest, user=Depends(required_user)):
 
 @app.get("/api/destinations/{name}/summary")
 def destination_summary(name: str):
-    return ai.summarize_destination(db.norm_dest(name), db.list_posts(destination=name))
+    destination = db.norm_dest(name)
+    return ai.summarize_destination(destination, db.list_posts(destination=destination))
 
 
 # ---------- commercial layer ----------

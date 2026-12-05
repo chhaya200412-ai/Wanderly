@@ -14,10 +14,20 @@ def hash_password(password: str) -> str:
 def verify_password(password: str, stored: str) -> bool:
     try:
         salt_hex, digest_hex = stored.split("$")
-    except ValueError:
+    except (ValueError, TypeError, AttributeError):
         return False
-    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt_hex), 200_000)
-    return hmac.compare_digest(digest.hex(), digest_hex)
+
+    try:
+        salt = bytes.fromhex(salt_hex)
+        expected_digest = bytes.fromhex(digest_hex)
+    except (ValueError, TypeError):
+        return False
+
+    if len(salt) != 16 or len(expected_digest) != 32:
+        return False
+
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 200_000)
+    return hmac.compare_digest(digest, expected_digest)
 
 
 def new_token() -> str:

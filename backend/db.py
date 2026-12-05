@@ -18,7 +18,8 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS sessions (
     token TEXT PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id),
-    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    expires_at TEXT
 );
 CREATE TABLE IF NOT EXISTS posts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -70,10 +71,26 @@ def conn():
 def init_db():
     with conn() as c:
         c.executescript(SCHEMA)
-        # lightweight migration: older databases lack posts.updated_at
-        cols = [r["name"] for r in c.execute("PRAGMA table_info(posts)")]
-        if "updated_at" not in cols:
+
+        # Lightweight migrations for existing SQLite databases.
+        post_cols = [r["name"] for r in c.execute("PRAGMA table_info(posts)")]
+        if "updated_at" not in post_cols:
             c.execute("ALTER TABLE posts ADD COLUMN updated_at TEXT")
+
+        session_cols = [r["name"] for r in c.execute("PRAGMA table_info(sessions)")]
+        if "expires_at" not in session_cols:
+            c.execute("ALTER TABLE sessions ADD COLUMN expires_at TEXT")
+
+        # Expired legacy sessions are intentionally invalidated.
+        c.execute("DELETE FROM sessions WHERE expires_at IS NULL")
+
+        c.executescript("""
+            CREATE INDEX IF NOT EXISTS idx_posts_destination ON posts(destination);
+            CREATE INDEX IF NOT EXISTS idx_posts_category ON posts(category);
+            CREATE INDEX IF NOT EXISTS idx_posts_created ON posts(created_at);
+            CREATE INDEX IF NOT EXISTS idx_comments_post ON comments(post_id);
+            CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+        """)
 
 
 def norm_dest(name: str) -> str:
@@ -97,15 +114,24 @@ def get_user_by_name(username):
 
 def create_session(user_id):
     token = new_token()
+    ttl_seconds = int(os.environ.get("SESSION_TTL_SECONDS", "2592000"))
+    if ttl_seconds <= 0:
+        raise ValueError("SESSION_TTL_SECONDS must be positive")
+
     with conn() as c:
-        c.execute("INSERT INTO sessions (token, user_id) VALUES (?,?)", (token, user_id))
+        c.execute(
+            "INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, datetime('now', ?))",
+            (token, user_id, f"+{ttl_seconds} seconds"),
+        )
     return token
 
 
 def user_for_token(token):
     with conn() as c:
         return c.execute(
-            "SELECT u.id, u.username, u.bio FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=?",
+            """SELECT u.id, u.username, u.bio
+               FROM sessions s JOIN users u ON u.id=s.user_id
+               WHERE s.token=? AND s.expires_at > CURRENT_TIMESTAMP""",
             (token,),
         ).fetchone()
 
