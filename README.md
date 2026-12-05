@@ -27,4 +27,7 @@ Without a key, the AI features use a rule-based fallback and the UI says so.
 - `python tests_logic.py` checks the data layer and AI fallback without a server
 
 ## Future work
-Semantic search (embeddings), itinerary generator, spam/fake-review detection, image upload, payments/booking, deployment.
+- Semantic search using embeddings
+- AI-powered itinerary generation
+- Spam and fake-review detection
+- Improved moderation and deployment
