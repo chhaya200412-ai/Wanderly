@@ -107,6 +107,10 @@ def _post_payload(session, post, viewer_id=0):
         select(Like.user_id).where(Like.post_id == post.id, Like.user_id == viewer_id)
     ) is not None if viewer_id else False
     data = _dict(post)
+    # The schema fills updated_at at insert time; the API (and UI) treat it as
+    # "null until edited", as the legacy layer did.
+    if data["updated_at"] == data["created_at"]:
+        data["updated_at"] = None
     data["tags"] = [tag for tag in (post.tags or "").split(",") if tag]
     data["username"] = session.scalar(select(User.username).where(User.id == post.user_id))
     data["like_count"] = like_count

@@ -44,6 +44,7 @@ with TestClient(app) as c:
     pid = c.post("/api/posts", json=post, headers=auth(tok)).json()["id"]
     got = c.get(f"/api/posts/{pid}").json()
     check("destination normalised", got["destination"] == "Kasol")
+    check("new post has no updated_at until edited", got["updated_at"] is None)
     check("tags cleaned (dedup, trim, cap)", got["tags"] == ["kasol", "a" * 24, "cheap"])
     check("unknown category rejected", c.post("/api/posts", json={**post, "category": "nope"}, headers=auth(tok)).status_code == 422)
     check("blank title rejected", c.post("/api/posts", json={**post, "title": "     "}, headers=auth(tok)).status_code == 422)

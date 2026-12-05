@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -32,6 +32,14 @@ engine = create_engine(
     pool_pre_ping=True,
     connect_args=connect_args,
 )
+
+if DATABASE_URL.startswith("sqlite"):
+    # SQLite ignores foreign keys unless enabled per connection (legacy db.py did this too).
+    @event.listens_for(engine, "connect")
+    def _enable_sqlite_foreign_keys(dbapi_connection, connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
 
 SessionLocal = sessionmaker(
     bind=engine,
