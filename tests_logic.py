@@ -1,8 +1,9 @@
+
 """Quick checks of the data layer and AI fallback (no web server needed): python tests_logic.py"""
 import os, tempfile
-os.environ["WANDERLY_DB"] = os.path.join(tempfile.mkdtemp(), "t.db")
+os.environ["DATABASE_URL"] = "sqlite:///" + os.path.join(tempfile.mkdtemp(), "logic_test.db").replace("\\", "/")
 os.environ.pop("ANTHROPIC_API_KEY", None)
-from backend import db, ai
+from backend import sql_db as db, ai
 from backend.security import hash_password, verify_password
 from backend.seed import seed_if_empty
 

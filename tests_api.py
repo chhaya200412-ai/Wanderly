@@ -5,7 +5,7 @@ import tempfile
 import warnings
 
 warnings.filterwarnings("ignore")
-os.environ["WANDERLY_DB"] = os.path.join(tempfile.mkdtemp(), "api_test.db")
+os.environ["DATABASE_URL"] = "sqlite:///" + os.path.join(tempfile.mkdtemp(), "api_test.db").replace("\\", "/")
 os.environ.pop("ANTHROPIC_API_KEY", None)
 
 from fastapi.testclient import TestClient  # noqa: E402
@@ -84,9 +84,14 @@ with TestClient(app) as c:
     check("owner can delete", c.delete(f"/api/posts/{pid}", headers=auth(tok)).status_code == 200)
     check("deleted post is gone", c.get(f"/api/posts/{pid}").status_code == 404)
     check("delete twice -> 404", c.delete(f"/api/posts/{pid}", headers=auth(tok)).status_code == 404)
-    from backend import db
-    with db.conn() as conn:
-        orphans = conn.execute("SELECT (SELECT COUNT(*) FROM likes WHERE post_id=?)+(SELECT COUNT(*) FROM comments WHERE post_id=?)", (pid, pid)).fetchone()[0]
+    from sqlalchemy import func, select
+    from backend.database import SessionLocal
+    from backend.models import Like, Comment
+    with SessionLocal() as session:
+        orphans = (
+            session.scalar(select(func.count()).select_from(Like).where(Like.post_id == pid))
+            + session.scalar(select(func.count()).select_from(Comment).where(Comment.post_id == pid))
+        )
     check("no orphaned likes/comments", orphans == 0)
 
     print("Logout")

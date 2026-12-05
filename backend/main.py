@@ -1,15 +1,15 @@
 """Wanderly API. Run from the project root:  uvicorn backend.main:app --reload"""
 import os
-import sqlite3
 from contextlib import asynccontextmanager
 from typing import List, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException
+from sqlalchemy.exc import IntegrityError
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
-from . import ai, db
+from . import ai, sql_db as db
 from .security import verify_password
 from .seed import seed_if_empty
 
@@ -90,7 +90,7 @@ class TagRequest(BaseModel):
 def signup(c: Credentials):
     try:
         uid = db.create_user(c.username, c.password, c.bio)
-    except sqlite3.IntegrityError:
+    except IntegrityError:
         raise HTTPException(status_code=409, detail="Username already taken")
     return {"token": db.create_session(uid), "user": {"id": uid, "username": c.username}}
 

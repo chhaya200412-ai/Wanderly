@@ -1,5 +1,7 @@
 """Sample data so the demo has content. These posts are SAMPLE content written for the prototype."""
-from . import db
+from . import sql_db as db
+from .database import SessionLocal
+from .models import User, Listing
 
 USERS = [("aarav", "Hill-station wanderer"), ("meera", "Solo traveller & foodie"), ("kabir", "Weekend trekker")]
 
@@ -44,22 +46,36 @@ LISTINGS = [
 
 
 def seed_if_empty():
-    with db.conn() as c:
-        if c.execute("SELECT COUNT(*) FROM users").fetchone()[0] > 0:
+    """Seed the SQLAlchemy database once; safe to call repeatedly."""
+    with SessionLocal() as session:
+        if session.query(User.id).first() is not None:
             return
+
     ids = {}
     for name, bio in USERS:
         ids[name] = db.create_user(name, "demo1234", bio)
+
     for user, title, dest, cat, body in POSTS:
-        tags = [dest.lower(), cat]
-        db.create_post(ids[user], title, body, dest, cat, tags)
-    with db.conn() as c:
+        db.create_post(ids[user], title, body, dest, cat, [dest.lower(), cat])
+
+    with SessionLocal() as session:
         for dest, kind, name, desc, price, sponsored in LISTINGS:
-            c.execute(
-                "INSERT INTO listings (destination,kind,name,description,price_text,affiliate_url,sponsored) VALUES (?,?,?,?,?,?,?)",
-                (dest, kind, name, desc, price, "#", int(sponsored)),
-            )
-    # a few likes so rankings have signal
-    for pid, users in {1: ["meera", "kabir"], 3: ["aarav"], 4: ["meera", "kabir"], 6: ["aarav", "meera"]}.items():
-        for u in users:
-            db.toggle_like(ids[u], pid)
+            session.add(Listing(
+                destination=dest,
+                kind=kind,
+                name=name,
+                description=desc,
+                price_text=price,
+                affiliate_url="#",
+                sponsored=bool(sponsored),
+            ))
+        session.commit()
+
+    for post_id, usernames in {
+        1: ["meera", "kabir"],
+        3: ["aarav"],
+        4: ["meera", "kabir"],
+        6: ["aarav", "meera"],
+    }.items():
+        for username in usernames:
+            db.toggle_like(ids[username], post_id)
