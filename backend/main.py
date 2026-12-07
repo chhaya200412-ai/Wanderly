@@ -1,35 +1,35 @@
-"""Wanderly API. Run from the project root:  uvicorn backend.main:app --reload"""
+"""Wanderly API. Run from the project root:  uvicorn backend.main:app --reload
+
+Configuration comes from backend/config.py (environment variables / local .env).
+"""
+import logging
 import os
 from contextlib import asynccontextmanager
 from typing import List, Optional
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException
 from sqlalchemy.exc import IntegrityError
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
-from . import ai, sql_db as db
+from . import ai, database, sql_db as db
+from .config import Settings, get_settings
+from .hardening import (
+    RequestContextMiddleware,
+    health_router,
+    install_cors,
+    install_exception_handlers,
+)
+from .logging_config import configure_logging
 from .security import verify_password
 from .seed import seed_if_empty
 
 FRONTEND = os.path.join(os.path.dirname(os.path.dirname(__file__)), "frontend")
 
+log = logging.getLogger("wanderly.app")
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    db.init_db()
-
-    environment = os.environ.get("APP_ENV", "development").lower()
-    seed_demo = os.environ.get("WANDERLY_SEED_DEMO", "true").lower() in {"1", "true", "yes"}
-
-    if environment == "development" and seed_demo:
-        seed_if_empty()
-
-    yield
-
-
-app = FastAPI(title="Wanderly", lifespan=lifespan)
+router = APIRouter()
 
 
 # ---------- auth helpers ----------
@@ -86,7 +86,7 @@ class TagRequest(BaseModel):
 
 
 # ---------- auth ----------
-@app.post("/api/signup")
+@router.post("/api/signup")
 def signup(c: Credentials):
     try:
         uid = db.create_user(c.username, c.password, c.bio)
@@ -95,7 +95,7 @@ def signup(c: Credentials):
     return {"token": db.create_session(uid), "user": {"id": uid, "username": c.username}}
 
 
-@app.post("/api/login")
+@router.post("/api/login")
 def login(c: Credentials):
     row = db.get_user_by_name(c.username)
     if row is None or not verify_password(c.password, row["password_hash"]):
@@ -103,35 +103,35 @@ def login(c: Credentials):
     return {"token": db.create_session(row["id"]), "user": {"id": row["id"], "username": row["username"]}}
 
 
-@app.post("/api/logout")
+@router.post("/api/logout")
 def logout(authorization: Optional[str] = Header(None)):
     if authorization and authorization.lower().startswith("bearer "):
         db.delete_session(authorization.split(" ", 1)[1].strip())
     return {"ok": True}
 
 
-@app.get("/api/me")
+@router.get("/api/me")
 def me(user=Depends(required_user)):
     return dict(user)
 
 
 # ---------- posts ----------
-@app.get("/api/categories")
+@router.get("/api/categories")
 def categories():
     return ai.CATEGORIES
 
 
-@app.get("/api/destinations")
+@router.get("/api/destinations")
 def destinations():
     return db.list_destinations()
 
 
-@app.get("/api/posts")
+@router.get("/api/posts")
 def posts(destination: str = "", category: str = "", q: str = "", user=Depends(optional_user)):
     return db.list_posts(destination.strip(), category, q.strip(), user["id"] if user else 0)
 
 
-@app.post("/api/posts")
+@router.post("/api/posts")
 def create_post(p: PostIn, user=Depends(required_user)):
     if p.category not in ai.CATEGORIES:
         raise HTTPException(status_code=422, detail="Unknown category")
@@ -148,7 +148,7 @@ def _own_post_or_error(post_id: int, user):
     return post
 
 
-@app.get("/api/posts/{post_id}")
+@router.get("/api/posts/{post_id}")
 def get_post(post_id: int, user=Depends(optional_user)):
     post = db.get_post(post_id, user["id"] if user else 0)
     if post is None:
@@ -156,7 +156,7 @@ def get_post(post_id: int, user=Depends(optional_user)):
     return post
 
 
-@app.put("/api/posts/{post_id}")
+@router.put("/api/posts/{post_id}")
 def edit_post(post_id: int, p: PostIn, user=Depends(required_user)):
     _own_post_or_error(post_id, user)
     if p.category not in ai.CATEGORIES:
@@ -165,28 +165,28 @@ def edit_post(post_id: int, p: PostIn, user=Depends(required_user)):
     return db.get_post(post_id, user["id"])
 
 
-@app.delete("/api/posts/{post_id}")
+@router.delete("/api/posts/{post_id}")
 def remove_post(post_id: int, user=Depends(required_user)):
     _own_post_or_error(post_id, user)
     db.delete_post(post_id)
     return {"deleted": post_id}
 
 
-@app.post("/api/posts/{post_id}/like")
+@router.post("/api/posts/{post_id}/like")
 def like(post_id: int, user=Depends(required_user)):
     if not db.post_exists(post_id):
         raise HTTPException(status_code=404, detail="Post not found")
     return db.toggle_like(user["id"], post_id)
 
 
-@app.get("/api/posts/{post_id}/comments")
+@router.get("/api/posts/{post_id}/comments")
 def get_comments(post_id: int):
     if not db.post_exists(post_id):
         raise HTTPException(status_code=404, detail="Post not found")
     return db.list_comments(post_id)
 
 
-@app.post("/api/posts/{post_id}/comments")
+@router.post("/api/posts/{post_id}/comments")
 def post_comment(post_id: int, c: CommentIn, user=Depends(required_user)):
     if not db.post_exists(post_id):
         raise HTTPException(status_code=404, detail="Post not found")
@@ -194,7 +194,7 @@ def post_comment(post_id: int, c: CommentIn, user=Depends(required_user)):
     return db.list_comments(post_id)
 
 
-@app.delete("/api/comments/{comment_id}")
+@router.delete("/api/comments/{comment_id}")
 def remove_comment(comment_id: int, user=Depends(required_user)):
     row = db.get_comment(comment_id)
     if row is None:
@@ -206,27 +206,80 @@ def remove_comment(comment_id: int, user=Depends(required_user)):
 
 
 # ---------- AI ----------
-@app.post("/api/ai/suggest-tags")
+@router.post("/api/ai/suggest-tags")
 def suggest_tags(t: TagRequest, user=Depends(required_user)):
     return ai.suggest_tags(t.title, t.body, t.destination)
 
 
-@app.get("/api/destinations/{name}/summary")
+@router.get("/api/destinations/{name}/summary")
 def destination_summary(name: str):
     destination = db.norm_dest(name)
     return ai.summarize_destination(destination, db.list_posts(destination=destination))
 
 
 # ---------- commercial layer ----------
-@app.get("/api/listings")
+@router.get("/api/listings")
 def listings(destination: str = ""):
     return db.list_listings(destination.strip())
 
 
-# ---------- frontend ----------
-app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
+def create_app(settings: Optional[Settings] = None) -> FastAPI:
+    """Build the application. ``settings`` defaults to the process-wide configuration."""
+    settings = settings or get_settings()
+    configure_logging(settings)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        log.info("startup", extra={"config": settings.safe_summary()})
+        for warning in settings.warnings:
+            log.warning(warning)
+
+        if settings.db_auto_create:
+            db.init_db()
+        else:
+            log.info("DB_AUTO_CREATE is off; expecting the schema to be migrated (alembic upgrade head)")
+
+        try:
+            purged = db.purge_expired_sessions()
+            if purged:
+                log.info("expired_sessions_purged", extra={"count": purged})
+        except Exception as exc:  # noqa: BLE001 - e.g. schema not migrated yet; /ready reports it
+            log.warning("session_purge_skipped", extra={"error_type": type(exc).__name__})
+
+        if settings.seed_demo and not settings.is_production:
+            seed_if_empty()
+
+        yield
+
+        database.dispose_engine()
+        log.info("shutdown")
+
+    docs = settings.enable_docs
+    app = FastAPI(
+        title="Wanderly",
+        lifespan=lifespan,
+        docs_url="/docs" if docs else None,
+        redoc_url="/redoc" if docs else None,
+        openapi_url="/openapi.json" if docs else None,
+    )
+
+    # Middleware order: the last one added is outermost. CORS wraps the request
+    # middleware so that even generic 500 responses carry CORS headers.
+    app.add_middleware(RequestContextMiddleware, settings=settings)
+    install_cors(app, settings)
+    install_exception_handlers(app, settings)
+
+    app.include_router(health_router())
+    app.include_router(router)
+
+    # ---------- frontend ----------
+    app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
+
+    @app.get("/")
+    def index():
+        return FileResponse(os.path.join(FRONTEND, "index.html"))
+
+    return app
 
 
-@app.get("/")
-def index():
-    return FileResponse(os.path.join(FRONTEND, "index.html"))
+app = create_app()

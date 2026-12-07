@@ -7,6 +7,8 @@ import warnings
 warnings.filterwarnings("ignore")
 os.environ["DATABASE_URL"] = "sqlite:///" + os.path.join(tempfile.mkdtemp(), "api_test.db").replace("\\", "/")
 os.environ.pop("ANTHROPIC_API_KEY", None)
+os.environ["WANDERLY_ENV_FILE"] = ""   # ignore any local .env so tests never read your settings
+os.environ["LOG_LEVEL"] = "WARNING"    # keep test output quiet
 
 from fastapi.testclient import TestClient  # noqa: E402
 from backend.main import app  # noqa: E402

@@ -5,9 +5,13 @@ a transparent rule-based fallback runs, so the demo always works offline.
 Each result carries "source": "llm" or "rules" so the UI can show which was used.
 """
 import json
-import os
+import logging
 import re
 import urllib.request
+
+from .config import get_settings
+
+log = logging.getLogger("wanderly.ai")
 
 CATEGORIES = ["budget", "solo", "food", "trekking", "culture", "stay", "transport", "safety", "remote-work"]
 
@@ -30,11 +34,12 @@ SEASONS = ["summer", "monsoon", "winter", "spring", "autumn", "fall", "peak seas
 
 # ---------------------------------------------------------------- LLM helper
 def _call_llm(system: str, user: str, max_tokens: int = 700):
-    key = os.environ.get("ANTHROPIC_API_KEY")
+    settings = get_settings()
+    key = settings.anthropic_api_key
     if not key:
         return None
     payload = {
-        "model": os.environ.get("AI_MODEL", "claude-haiku-5-5"),
+        "model": settings.ai_model,
         "max_tokens": max_tokens,
         "system": system,
         "messages": [{"role": "user", "content": user}],
@@ -48,7 +53,9 @@ def _call_llm(system: str, user: str, max_tokens: int = 700):
         with urllib.request.urlopen(req, timeout=30) as resp:
             data = json.load(resp)
         return "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text")
-    except Exception:
+    except Exception as exc:  # network/API failure: fall back to rule-based output
+        # Log only the error type: messages can echo request details.
+        log.warning("llm_call_failed", extra={"error_type": type(exc).__name__})
         return None
 
 

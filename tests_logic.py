@@ -3,6 +3,8 @@
 import os, tempfile
 os.environ["DATABASE_URL"] = "sqlite:///" + os.path.join(tempfile.mkdtemp(), "logic_test.db").replace("\\", "/")
 os.environ.pop("ANTHROPIC_API_KEY", None)
+os.environ["WANDERLY_ENV_FILE"] = ""   # ignore any local .env so tests never read your settings
+os.environ["LOG_LEVEL"] = "WARNING"    # keep test output quiet
 from backend import sql_db as db, ai
 from backend.security import hash_password, verify_password
 from backend.seed import seed_if_empty

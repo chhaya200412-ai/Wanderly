@@ -1,10 +1,30 @@
+# Virtual environments
 venv/
+.venv/
+
+# Python
 __pycache__/
 *.py[cod]
+.pytest_cache/
+
+# Secrets and local configuration (keep .env.example, ignore everything else)
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local databases (SQLite and its sidecar files)
 *.db
 *.sqlite
 *.sqlite3
-.pytest_cache/
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Logs
+*.log
+
+# Editors
 .idea/
 .vscode/

@@ -1,10 +1,10 @@
 """SQLAlchemy data-access layer. Keeps the legacy db.py available for rollback."""
-import os
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func, or_, select, delete
 from sqlalchemy.exc import IntegrityError
 
+from .config import get_settings
 from .database import Base, SessionLocal, engine
 from .models import User, Session as LoginSession, Post, Like, Comment, Listing
 from .security import hash_password, new_token
@@ -62,9 +62,7 @@ def get_user_by_name(username):
 
 
 def create_session(user_id):
-    ttl_seconds = int(os.environ.get("SESSION_TTL_SECONDS", "2592000"))
-    if ttl_seconds <= 0:
-        raise ValueError("SESSION_TTL_SECONDS must be positive")
+    ttl_seconds = get_settings().session_ttl_seconds  # validated at startup
     token = new_token()
     now = datetime.now(timezone.utc)
     with SessionLocal() as session:
@@ -87,6 +85,15 @@ def user_for_token(token):
             .where(LoginSession.token == token, LoginSession.expires_at > now)
         ).first()
         return dict(row._mapping) if row else None
+
+
+def purge_expired_sessions():
+    """Delete sessions past their expiry; returns how many were removed."""
+    now = datetime.now(timezone.utc)
+    with SessionLocal() as session:
+        result = session.execute(delete(LoginSession).where(LoginSession.expires_at <= now))
+        session.commit()
+        return result.rowcount or 0
 
 
 def delete_session(token):

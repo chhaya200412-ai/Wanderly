@@ -1,45 +1,62 @@
-"""SQLAlchemy database configuration for Wanderly."""
-import os
-from pathlib import Path
+"""SQLAlchemy engine, session factory and lifecycle helpers.
+
+Lifecycle summary:
+* One ``Engine`` (and its connection pool) per process, created at import from
+  ``config.get_settings()`` and disposed on application shutdown.
+* Sessions are short-lived: ``sql_db`` opens one per operation with
+  ``with SessionLocal() as session`` (always closed, uncommitted work rolled back);
+  ``get_db`` offers the same guarantee as a FastAPI dependency.
+* ``pool_pre_ping`` discards connections the server has dropped.
+"""
+from __future__ import annotations
 
 from sqlalchemy import create_engine, event
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
+from sqlalchemy.pool import StaticPool
 
-BASE_DIR = Path(__file__).resolve().parent
+from .config import Settings, get_settings, is_sqlite
 
-DATABASE_URL = os.getenv(
-    "DATABASE_URL",
-    f"sqlite:///{(BASE_DIR / 'wanderly_sqlalchemy.db').as_posix()}",
-)
+_settings = get_settings()
 
-if DATABASE_URL.startswith("postgres://"):
-    DATABASE_URL = DATABASE_URL.replace(
-        "postgres://", "postgresql+psycopg://", 1
-    )
-elif DATABASE_URL.startswith("postgresql://"):
-    DATABASE_URL = DATABASE_URL.replace(
-        "postgresql://", "postgresql+psycopg://", 1
-    )
+# Kept for backwards compatibility with code that imported it from here.
+DATABASE_URL = _settings.database_url
 
-connect_args = (
-    {"check_same_thread": False}
-    if DATABASE_URL.startswith("sqlite")
-    else {}
-)
 
-engine = create_engine(
-    DATABASE_URL,
-    pool_pre_ping=True,
-    connect_args=connect_args,
-)
+def engine_kwargs(settings: Settings) -> dict:
+    """Driver/pool keyword arguments for ``create_engine`` (pure; easy to test)."""
+    kwargs: dict = {"pool_pre_ping": True, "echo": settings.db_echo}
+    url = settings.database_url
+    if is_sqlite(url):
+        # check_same_thread=False: FastAPI runs sync endpoints in a thread pool.
+        kwargs["connect_args"] = {"check_same_thread": False, "timeout": 15}
+        if url in ("sqlite://", "sqlite:///:memory:") or ":memory:" in url:
+            kwargs["poolclass"] = StaticPool  # one shared connection keeps the in-memory DB alive
+    else:
+        kwargs.update(
+            pool_size=settings.db_pool_size,
+            max_overflow=settings.db_max_overflow,
+            pool_timeout=settings.db_pool_timeout,
+            pool_recycle=settings.db_pool_recycle,
+            connect_args={"connect_timeout": settings.db_connect_timeout},
+        )
+    return kwargs
 
-if DATABASE_URL.startswith("sqlite"):
-    # SQLite ignores foreign keys unless enabled per connection (legacy db.py did this too).
-    @event.listens_for(engine, "connect")
-    def _enable_sqlite_foreign_keys(dbapi_connection, connection_record):
-        cursor = dbapi_connection.cursor()
-        cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.close()
+
+def create_db_engine(settings: Settings | None = None) -> Engine:
+    settings = settings or get_settings()
+    new_engine = create_engine(settings.database_url, **engine_kwargs(settings))
+    if is_sqlite(settings.database_url):
+        # SQLite ignores foreign keys unless enabled per connection (legacy db.py did this too).
+        @event.listens_for(new_engine, "connect")
+        def _enable_sqlite_foreign_keys(dbapi_connection, connection_record):
+            cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.close()
+    return new_engine
+
+
+engine = create_db_engine(_settings)
 
 SessionLocal = sessionmaker(
     bind=engine,
@@ -57,5 +74,13 @@ def get_db():
     session = SessionLocal()
     try:
         yield session
+    except Exception:
+        session.rollback()
+        raise
     finally:
         session.close()
+
+
+def dispose_engine() -> None:
+    """Close every pooled connection (called on application shutdown)."""
+    engine.dispose()
