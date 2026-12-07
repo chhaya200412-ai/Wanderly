@@ -1,7 +1,7 @@
 
 """Quick checks of the data layer and AI fallback (no web server needed): python tests_logic.py"""
 import os, tempfile
-os.environ["DATABASE_URL"] = "sqlite:///" + os.path.join(tempfile.mkdtemp(), "logic_test.db").replace("\\", "/")
+os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL") or ("sqlite:///" + os.path.join(tempfile.mkdtemp(), "logic_test.db").replace("\\", "/"))
 os.environ.pop("ANTHROPIC_API_KEY", None)
 os.environ["WANDERLY_ENV_FILE"] = ""   # ignore any local .env so tests never read your settings
 os.environ["LOG_LEVEL"] = "WARNING"    # keep test output quiet
