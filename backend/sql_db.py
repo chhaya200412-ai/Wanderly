@@ -1,7 +1,7 @@
 """SQLAlchemy data-access layer. Keeps the legacy db.py available for rollback."""
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import func, or_, select, delete
+from sqlalchemy import exists, false, func, or_, select, delete
 from sqlalchemy.exc import IntegrityError
 
 from .config import get_settings
@@ -103,26 +103,48 @@ def delete_session(token):
 
 
 # ---------- posts ----------
-def _post_payload(session, post, viewer_id=0):
-    like_count = session.scalar(
-        select(func.count()).select_from(Like).where(Like.post_id == post.id)
-    ) or 0
-    comment_count = session.scalar(
-        select(func.count()).select_from(Comment).where(Comment.post_id == post.id)
-    ) or 0
-    liked = session.scalar(
-        select(Like.user_id).where(Like.post_id == post.id, Like.user_id == viewer_id)
-    ) is not None if viewer_id else False
+def _post_select(viewer_id=0):
+    """One SELECT that returns each post with its author, counts and liked-by-viewer flag.
+
+    Counts are correlated scalar subqueries, so a whole feed costs one query
+    instead of several per post.
+    """
+    likes = (
+        select(func.count()).select_from(Like)
+        .where(Like.post_id == Post.id).correlate(Post).scalar_subquery()
+    )
+    comments = (
+        select(func.count()).select_from(Comment)
+        .where(Comment.post_id == Post.id).correlate(Post).scalar_subquery()
+    )
+    if viewer_id:
+        liked = exists().where(Like.post_id == Post.id, Like.user_id == viewer_id).correlate(Post)
+    else:
+        liked = false()
+    return (
+        select(
+            Post,
+            User.username.label("username"),
+            likes.label("like_count"),
+            comments.label("comment_count"),
+            liked.label("liked_by_me"),
+        )
+        .join(User, User.id == Post.user_id)
+    )
+
+
+def _row_payload(row):
+    post = row[0]
     data = _dict(post)
     # The schema fills updated_at at insert time; the API (and UI) treat it as
     # "null until edited", as the legacy layer did.
     if data["updated_at"] == data["created_at"]:
         data["updated_at"] = None
     data["tags"] = [tag for tag in (post.tags or "").split(",") if tag]
-    data["username"] = session.scalar(select(User.username).where(User.id == post.user_id))
-    data["like_count"] = like_count
-    data["comment_count"] = comment_count
-    data["liked_by_me"] = bool(liked)
+    data["username"] = row.username
+    data["like_count"] = int(row.like_count or 0)
+    data["comment_count"] = int(row.comment_count or 0)
+    data["liked_by_me"] = bool(row.liked_by_me)
     return data
 
 
@@ -140,10 +162,11 @@ def create_post(user_id, title, body, destination, category, tags):
 
 def list_posts(destination="", category="", q="", viewer_id=0, limit=100):
     with SessionLocal() as session:
-        stmt = select(Post).where(
-            (func.lower(Post.destination) == destination.lower()) if destination else True,
-            (Post.category == category) if category else True,
-        )
+        stmt = _post_select(viewer_id)
+        if destination:
+            stmt = stmt.where(func.lower(Post.destination) == destination.lower())
+        if category:
+            stmt = stmt.where(Post.category == category)
         if q:
             # Escape SQL LIKE metacharacters exactly as the SQLite implementation did.
             escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -154,7 +177,7 @@ def list_posts(destination="", category="", q="", viewer_id=0, limit=100):
                 Post.tags.ilike(pattern, escape="\\"),
             ))
         stmt = stmt.order_by(Post.id.desc()).limit(limit)
-        return [_post_payload(session, post, viewer_id) for post in session.scalars(stmt).all()]
+        return [_row_payload(row) for row in session.execute(stmt).all()]
 
 
 def post_exists(post_id):
@@ -164,8 +187,8 @@ def post_exists(post_id):
 
 def get_post(post_id, viewer_id=0):
     with SessionLocal() as session:
-        post = session.get(Post, post_id)
-        return _post_payload(session, post, viewer_id) if post else None
+        row = session.execute(_post_select(viewer_id).where(Post.id == post_id)).first()
+        return _row_payload(row) if row else None
 
 
 def update_post(post_id, title, body, destination, category, tags):
@@ -204,15 +227,23 @@ def delete_comment(comment_id):
 
 
 def toggle_like(user_id, post_id):
+    """Like or unlike. Safe against double-clicks: a concurrent duplicate insert is
+    absorbed instead of surfacing as a 500."""
     with SessionLocal() as session:
-        like = session.get(Like, (user_id, post_id))
-        if like:
-            session.delete(like)
+        removed = session.execute(
+            delete(Like).where(Like.user_id == user_id, Like.post_id == post_id)
+        ).rowcount
+        if removed:
             liked = False
         else:
-            session.add(Like(user_id=user_id, post_id=post_id))
-            liked = True
-        session.flush()
+            try:
+                session.add(Like(user_id=user_id, post_id=post_id))
+                session.flush()
+                liked = True
+            except IntegrityError:
+                # Another request inserted the same like first (or the post vanished).
+                session.rollback()
+                liked = session.get(Like, (user_id, post_id)) is not None
         count = session.scalar(select(func.count()).select_from(Like).where(Like.post_id == post_id)) or 0
         session.commit()
         return {"liked": liked, "likes": count}

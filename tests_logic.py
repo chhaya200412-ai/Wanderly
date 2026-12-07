@@ -30,4 +30,13 @@ s = ai.summarize_destination("Manali", m)
 print("summary:", s)
 assert s["top_tips"] and s["common_mistakes"] and "April" in s["best_season"] and "Rs" in s["budget_range"]
 assert ai.summarize_destination("Nowhere", [])["post_count"] == 0
+from backend.ratelimit import RateLimiter
+rl = RateLimiter(2, 60)
+assert rl.allow("k", now=0) and rl.allow("k", now=1) and not rl.allow("k", now=2)
+assert rl.allow("other", now=2) and rl.allow("k", now=61.5)   # window slides; keys are independent
+# like/unlike is idempotent per call and never raises on repeat
+a = db.get_user_by_name("aarav")["id"]
+assert db.toggle_like(a, 2)["liked"] is True and db.toggle_like(a, 2)["liked"] is False
+# summaries are cached per (destination, posts)
+assert ai.summarize_destination("Manali", m) == ai.summarize_destination("Manali", m)
 print("ALL OK")

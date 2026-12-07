@@ -67,6 +67,10 @@ with TestClient(app) as c:
     check("like toggles off", c.post(f"/api/posts/{pid}/like", headers=auth(other)).json() == {"liked": False, "likes": 0})
     check("like on missing post -> 404", c.post("/api/posts/99999/like", headers=auth(tok)).status_code == 404)
     c.post(f"/api/posts/{pid}/like", headers=auth(other))
+    check("liked_by_me reflects the viewer", c.get(f"/api/posts/{pid}", headers=auth(other)).json()["liked_by_me"] is True
+          and c.get(f"/api/posts/{pid}").json()["liked_by_me"] is False)
+    feed_item = next(p for p in c.get("/api/posts", headers=auth(other)).json() if p["id"] == pid)
+    check("feed carries like/comment counts in one query", feed_item["like_count"] == 1 and feed_item["comment_count"] == 0)
     cm = c.post(f"/api/posts/{pid}/comments", json={"body": "Nice tips!"}, headers=auth(other)).json()
     check("comment added", len(cm) == 1 and cm[0]["username"] == "meera")
     check("blank comment rejected", c.post(f"/api/posts/{pid}/comments", json={"body": "   "}, headers=auth(tok)).status_code == 422)
@@ -107,5 +111,7 @@ with TestClient(app) as c:
     check("tagger needs login", c.post("/api/ai/suggest-tags", json={"body": "long enough body text"}).status_code == 401)
     s = c.get("/api/destinations/Manali/summary").json()
     check("summary endpoint works", s["post_count"] == 3 and s["source"] == "rules")
+    check("repeat summary is served identically (cached)", c.get("/api/destinations/Manali/summary").json() == s)
+    check("/api/meta exposes the demo-login hint in development", c.get("/api/meta").json() == {"demo_login": True})
 
 print(f"\nALL {passed} CHECKS PASSED")

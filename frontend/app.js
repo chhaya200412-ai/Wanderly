@@ -2,7 +2,7 @@ const $ = (s) => document.querySelector(s);
 const state = {
   token: localStorage.getItem("wanderly_token"), user: null,
   destination: "", category: "", q: "", mode: "login",
-  openComments: new Set(), editingPost: null
+  openComments: new Set(), editingPost: null, feedSeq: 0
 };
 
 function esc(s) {
@@ -20,6 +20,7 @@ async function api(path, opts = {}) {
   const res = await fetch("/api" + path, { ...opts, headers });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if (res.status === 401 && state.token && !["/login", "/signup", "/me"].some((x) => path.startsWith(x))) sessionExpired();
     const d = data.detail;
     throw new Error(typeof d === "string" ? d : Array.isArray(d) ? d.map((x) => x.msg).join("; ") : "Request failed");
   }
@@ -27,6 +28,12 @@ async function api(path, opts = {}) {
 }
 
 // Authentication
+function sessionExpired() {
+  state.token = null; state.user = null; state.openComments.clear();
+  localStorage.removeItem("wanderly_token");
+  renderAuthArea(); loadFeed(); openAuth("login");
+  $("#auth-msg").textContent = "Your session expired. Please log in again.";
+}
 function renderAuthArea() {
   const el = $("#auth-area");
   if (state.user) {
@@ -45,6 +52,7 @@ function openAuth(mode) {
   $("#a-submit").textContent = mode === "login" ? "Log in" : "Create account";
   $("#a-switch").textContent = mode === "login" ? "New here? Create an account" : "Already a member? Log in";
   $("#auth-msg").textContent = "";
+  $("#a-pass").setAttribute("autocomplete", mode === "login" ? "current-password" : "new-password");
   $("#auth-modal").classList.remove("hidden");
   $("#a-user").focus();
 }
@@ -65,17 +73,18 @@ async function logout() {
 
 // Feed and posts
 async function loadFeed() {
+  const seq = ++state.feedSeq;
   try {
     const qs = new URLSearchParams({ destination: state.destination, category: state.category, q: state.q });
     const posts = await api("/posts?" + qs);
+    if (seq !== state.feedSeq) return;   // a newer filter/search already replaced this request
     $("#feed").innerHTML = posts.length ? posts.map(postHtml).join("") :
       `<div class="empty-state"><span>✳</span><h3>No stories found just yet.</h3><p>Try another filter, or be the first to share a travel note.</p></div>`;
     for (const id of state.openComments) {
       const card = $(`.post[data-id="${id}"]`);
       if (card) await showComments(card, id);
     }
-    await loadDestinationPanels();
-  } catch (e) { $("#feed").innerHTML = `<div class="card msg">${esc(e.message)}</div>`; }
+  } catch (e) { if (seq !== state.feedSeq) return; $("#feed").innerHTML = `<div class="card msg">${esc(e.message)}</div>`; }
 }
 function postHtml(p) {
   const own = state.user && Number(p.user_id) === Number(state.user.id);
@@ -105,10 +114,15 @@ async function onFeedClick(e) {
   const id = card.dataset.id;
   if (e.target.closest(".like-btn")) {
     if (!state.user) return openAuth("login");
+    const btn = e.target.closest(".like-btn");
+    if (btn.disabled) return;
+    btn.disabled = true;
     try {
-      await api(`/posts/${id}/like`, { method: "POST" });
-      await loadFeed();
+      const r = await api(`/posts/${id}/like`, { method: "POST" });
+      btn.classList.toggle("liked", r.liked);
+      btn.querySelector("span").textContent = r.likes;
     } catch (err) { toast(err.message, "error"); }
+    finally { btn.disabled = false; }
   } else if (e.target.closest(".cmt-btn")) {
     const box = card.querySelector(".comments");
     if (state.openComments.has(id)) { state.openComments.delete(id); box.classList.add("hidden"); }
@@ -125,7 +139,7 @@ async function onFeedClick(e) {
     openEditForm(card);
   } else if (e.target.closest(".delete-btn")) {
     if (!confirm("Delete this story permanently? Its likes and comments will also be removed.")) return;
-    try { await api(`/posts/${id}`, { method: "DELETE" }); state.openComments.delete(id); await loadFeed(); toast("Story deleted."); }
+    try { await api(`/posts/${id}`, { method: "DELETE" }); state.openComments.delete(id); await refreshAll(); toast("Story deleted."); }
     catch (err) { toast(err.message, "error"); }
   } else if (e.target.closest(".save-edit")) {
     await saveEdit(card);
@@ -177,7 +191,7 @@ async function saveEdit(card) {
   };
   try {
     await api(`/posts/${card.dataset.id}`, { method: "PUT", body: JSON.stringify(payload) });
-    state.editingPost = null; await loadDestinations(); await loadFeed(); toast("Your story has been updated.");
+    state.editingPost = null; await loadDestinations(); await refreshAll(); toast("Your story has been updated.");
   } catch (e) { area.querySelector(".edit-msg").textContent = e.message; }
 }
 function renderComments(box, id, list) {
@@ -204,7 +218,7 @@ async function createPost() {
       title: $("#p-title").value, body: $("#p-body").value, destination: $("#p-dest").value,
       category: $("#p-cat").value, tags: $("#p-tags").value.split(",") }) });
     ["#p-title", "#p-body", "#p-tags"].forEach((s) => { $(s).value = ""; });
-    $("#suggest-note").textContent = ""; await loadDestinations(); await loadFeed(); toast("Your travel note is published.");
+    $("#suggest-note").textContent = ""; await loadDestinations(); await refreshAll(); toast("Your travel note is published.");
   } catch (e) { msg.textContent = e.message; }
 }
 
@@ -234,6 +248,9 @@ async function loadDestinationPanels() {
 }
 
 // Filters and startup
+// The posts feed changes often (filters, likes); the side panels (AI summary, listings)
+// only need refreshing when the destination or the set of posts changes.
+function refreshAll() { return Promise.all([loadFeed(), loadDestinationPanels()]); }
 async function loadDestinations() {
   const d = await api("/destinations");
   $("#dest-list").innerHTML = d.map((x) => `<option value="${esc(x.destination)}">`).join("");
@@ -250,11 +267,11 @@ async function init() {
       state.category = state.category === c ? "" : c; renderChips(cats); loadFeed();
     };
     $("#feed").onclick = onFeedClick;
-    $("#dest-filter").onchange = (e) => { state.destination = e.target.value.trim(); loadFeed(); };
+    $("#dest-filter").onchange = (e) => { state.destination = e.target.value.trim(); refreshAll(); };
     let t; $("#search").oninput = (e) => { clearTimeout(t); t = setTimeout(() => { state.q = e.target.value.trim(); loadFeed(); }, 300); };
     $("#clear-filters").onclick = () => {
       Object.assign(state, { destination: "", category: "", q: "" });
-      $("#dest-filter").value = ""; $("#search").value = ""; renderChips(cats); loadFeed();
+      $("#dest-filter").value = ""; $("#search").value = ""; renderChips(cats); refreshAll();
     };
     $("#suggest-btn").onclick = suggestTags; $("#post-btn").onclick = createPost;
     $("#a-submit").onclick = submitAuth; $("#a-switch").onclick = () => openAuth(state.mode === "login" ? "signup" : "login");
@@ -262,7 +279,8 @@ async function init() {
     $("#auth-modal").addEventListener("click", (e) => { if (e.target.id === "auth-modal") $("#auth-modal").classList.add("hidden"); });
     $("#a-pass").addEventListener("keydown", (e) => { if (e.key === "Enter") submitAuth(); });
     if (state.token) { try { state.user = await api("/me"); } catch { state.token = null; localStorage.removeItem("wanderly_token"); } }
-    renderAuthArea(); await loadDestinations(); await loadFeed();
+    renderAuthArea(); await loadDestinations(); await refreshAll();
+    api("/meta").then((m) => { if (m.demo_login) $("#demo-note").classList.remove("hidden"); }).catch(() => {});
   } catch (e) { $("#feed").innerHTML = `<div class="card msg">Could not load Wanderly: ${esc(e.message)}</div>`; }
 }
 init();

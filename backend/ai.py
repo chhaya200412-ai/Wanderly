@@ -7,6 +7,8 @@ Each result carries "source": "llm" or "rules" so the UI can show which was used
 import json
 import logging
 import re
+import threading
+import time
 import urllib.request
 
 from .config import get_settings
@@ -249,7 +251,40 @@ def _rule_tags(text: str, destination: str) -> dict:
 
 
 # ---------------------------------------------------------------- summariser
+_SUMMARY_CACHE: dict = {}
+_SUMMARY_LOCK = threading.Lock()
+_SUMMARY_TTL = {"llm": 900, "rules": 60}   # seconds; LLM results are the costly ones
+_SUMMARY_MAX_ENTRIES = 256
+
+
+def _summary_key(destination: str, posts: list):
+    # Changes whenever a post is added, deleted or edited, so stale summaries are never served.
+    return destination.lower(), tuple(sorted((p["id"], str(p.get("updated_at"))) for p in posts))
+
+
 def summarize_destination(destination: str, posts: list) -> dict:
+    """Cached wrapper: the same destination with the same posts is summarised once, not per request."""
+    if not posts:
+        return _summarize_destination(destination, posts)
+    key = _summary_key(destination, posts)
+    now = time.monotonic()
+    with _SUMMARY_LOCK:
+        hit = _SUMMARY_CACHE.get(key)
+        if hit and hit[0] > now:
+            return dict(hit[1])
+    result = _summarize_destination(destination, posts)
+    ttl = _SUMMARY_TTL.get(result.get("source"), 60)
+    with _SUMMARY_LOCK:
+        if len(_SUMMARY_CACHE) >= _SUMMARY_MAX_ENTRIES:
+            for k in [k for k, v in _SUMMARY_CACHE.items() if v[0] <= now]:
+                del _SUMMARY_CACHE[k]
+            if len(_SUMMARY_CACHE) >= _SUMMARY_MAX_ENTRIES:
+                _SUMMARY_CACHE.clear()
+        _SUMMARY_CACHE[key] = (now + ttl, dict(result))
+    return result
+
+
+def _summarize_destination(destination: str, posts: list) -> dict:
     if not posts:
         return {"destination": destination, "post_count": 0, "top_tips": [], "common_mistakes": [],
                 "best_season": "Not enough data", "budget_range": "Not enough data", "source": "rules"}

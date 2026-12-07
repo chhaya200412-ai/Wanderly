@@ -7,7 +7,7 @@ import os
 from contextlib import asynccontextmanager
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request
 from sqlalchemy.exc import IntegrityError
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -22,6 +22,7 @@ from .hardening import (
     install_exception_handlers,
 )
 from .logging_config import configure_logging
+from .ratelimit import RateLimiter, client_ip, enforce
 from .security import verify_password
 from .seed import seed_if_empty
 
@@ -30,6 +31,11 @@ FRONTEND = os.path.join(os.path.dirname(os.path.dirname(__file__)), "frontend")
 log = logging.getLogger("wanderly.app")
 
 router = APIRouter()
+
+# Per-process limits (see ratelimit.py). Generous for humans, tight enough to stop cost abuse.
+auth_limiter = RateLimiter(limit=20, window_seconds=60)      # per IP: signup + login attempts
+tags_limiter = RateLimiter(limit=20, window_seconds=60)      # per user: AI tag suggestions
+summary_limiter = RateLimiter(limit=40, window_seconds=60)   # per IP: destination summaries
 
 
 # ---------- auth helpers ----------
@@ -87,7 +93,8 @@ class TagRequest(BaseModel):
 
 # ---------- auth ----------
 @router.post("/api/signup")
-def signup(c: Credentials):
+def signup(c: Credentials, request: Request):
+    enforce(auth_limiter, "auth:" + client_ip(request))
     try:
         uid = db.create_user(c.username, c.password, c.bio)
     except IntegrityError:
@@ -96,7 +103,8 @@ def signup(c: Credentials):
 
 
 @router.post("/api/login")
-def login(c: Credentials):
+def login(c: Credentials, request: Request):
+    enforce(auth_limiter, "auth:" + client_ip(request))
     row = db.get_user_by_name(c.username)
     if row is None or not verify_password(c.password, row["password_hash"]):
         raise HTTPException(status_code=401, detail="Wrong username or password")
@@ -208,11 +216,13 @@ def remove_comment(comment_id: int, user=Depends(required_user)):
 # ---------- AI ----------
 @router.post("/api/ai/suggest-tags")
 def suggest_tags(t: TagRequest, user=Depends(required_user)):
+    enforce(tags_limiter, f"tags:{user['id']}")
     return ai.suggest_tags(t.title, t.body, t.destination)
 
 
 @router.get("/api/destinations/{name}/summary")
-def destination_summary(name: str):
+def destination_summary(name: str, request: Request):
+    enforce(summary_limiter, "summary:" + client_ip(request))
     destination = db.norm_dest(name)
     return ai.summarize_destination(destination, db.list_posts(destination=destination))
 
@@ -271,6 +281,11 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
 
     app.include_router(health_router())
     app.include_router(router)
+
+    @app.get("/api/meta")
+    def meta():
+        """Tiny public hints for the UI. The demo-login note is shown only where demo data is seeded."""
+        return {"demo_login": bool(settings.seed_demo and not settings.is_production)}
 
     # ---------- frontend ----------
     app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
