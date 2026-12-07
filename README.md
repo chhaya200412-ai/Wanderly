@@ -1,4 +1,5 @@
 # Wanderly
+![CI](https://github.com/chhaya200412-ai/Wanderly/actions/workflows/ci.yml/badge.svg)
 
 **Discover places through the people who've been there.**
 Wanderly brings travellers together to share honest stories, hidden gems, local tips and real-world travel advice.
